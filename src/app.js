@@ -16,6 +16,8 @@
 
   var state = {
     user: null,
+    guestUser: null,
+    authenticated: false,
     items: defaultItems.slice(),
     location: { name: "Portland", country: "United States", latitude: 45.5152, longitude: -122.6784 },
     weather: null,
@@ -23,24 +25,65 @@
   };
   var toastTimer;
   var weatherRequest = 0;
+  var accountSaveQueue = Promise.resolve();
 
   function loadState() {
+    state.user = null;
+    state.authenticated = false;
+    state.items = defaultItems.slice();
+    state.location = { name: "Portland", country: "United States", latitude: 45.5152, longitude: -122.6784 };
+    state.guestUser = null;
     try {
       var stored = localStorage.getItem(STORAGE_KEY);
       if (!stored) return;
       var parsed = JSON.parse(stored);
       if (parsed && Array.isArray(parsed.items)) state.items = parsed.items;
-      if (parsed && parsed.user && typeof parsed.user.name === "string") state.user = parsed.user;
+      if (parsed && parsed.user && typeof parsed.user.name === "string") state.guestUser = parsed.user;
       if (parsed && parsed.location && Number.isFinite(parsed.location.latitude) && Number.isFinite(parsed.location.longitude)) state.location = parsed.location;
     } catch (error) {
       console.warn("WeatherGo could not restore saved data.", error);
     }
   }
 
+  async function apiRequest(path, method, payload) {
+    var options = { method: method || "GET", credentials: "same-origin", headers: {} };
+    if (payload) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(payload);
+    }
+    var response = await fetch(path, options);
+    var result;
+    try {
+      result = await response.json();
+    } catch (error) {
+      throw new Error("The WeatherGo server returned an invalid response.");
+    }
+    if (!response.ok) {
+      var error = new Error(result.error || "We couldn't complete that request.");
+      error.status = response.status;
+      throw error;
+    }
+    return result;
+  }
+
   function saveState() {
+    if (state.authenticated) {
+      var snapshot = {
+        items: state.items,
+        location: state.location,
+        photo: state.user && state.user.photo ? state.user.photo : null
+      };
+      accountSaveQueue = accountSaveQueue.then(function () {
+        return apiRequest("/api/state", "PUT", snapshot);
+      }).catch(function (error) {
+        console.error("WeatherGo could not save account changes.", error);
+        showToast(error.message || "We couldn't save your changes.");
+      });
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        user: state.user,
+        user: state.user || state.guestUser,
         items: state.items,
         location: state.location
       }));
@@ -66,7 +109,7 @@
     toastTimer = window.setTimeout(function () { toast.classList.remove("show"); }, 2600);
   }
 
-  function displayName() { return state.user ? state.user.name : "Alex Morgan"; }
+  function displayName() { return state.user ? state.user.name : (state.guestUser ? state.guestUser.name : "Alex Morgan"); }
 
   function setAvatar(element, user) {
     if (!element) return;
@@ -98,6 +141,7 @@
   function showApp() {
     byId("login-screen").classList.add("hidden");
     byId("app-shell").classList.remove("hidden");
+    byId("starter-closet-note").classList.add("hidden");
     renderProfile();
     renderWardrobe();
     updateDate();
@@ -141,7 +185,7 @@
       });
       if (item.waterproof) tags.push('<span class="item-tag waterproof-tag">Waterproof</span>');
       if (!tags.length) tags.push('<span class="item-tag">Everyday</span>');
-      return '<article class="item-card"><div class="item-art tone-' + (index % 5) + '"><span class="item-category-tag">' + escapeHtml(item.category) + '</span><button class="delete-item" data-delete="' + escapeHtml(item.id) + '" aria-label="Remove ' + escapeHtml(item.name) + '" title="Remove from wardrobe">×</button><span class="item-emoji" aria-hidden="true">' + escapeHtml(item.emoji || "👕") + '</span></div><div class="item-details"><h3 class="item-name">' + escapeHtml(item.name) + '</h3><p class="item-color">' + escapeHtml(item.color) + '</p><div class="item-tags">' + tags.join("") + "</div></div></article>";
+      return '<article class="item-card"><div class="item-art tone-' + (index % 5) + '"><span class="item-category-tag">' + escapeHtml(item.category) + '</span><div class="item-card-actions"><button class="edit-item" data-edit="' + escapeHtml(item.id) + '" aria-label="Edit ' + escapeHtml(item.name) + '" title="Edit item">✎</button><button class="delete-item" data-delete="' + escapeHtml(item.id) + '" aria-label="Remove ' + escapeHtml(item.name) + '" title="Remove from wardrobe">×</button></div><span class="item-emoji" aria-hidden="true">' + escapeHtml(item.emoji || "👕") + '</span></div><div class="item-details"><h3 class="item-name">' + escapeHtml(item.name) + '</h3><p class="item-color">' + escapeHtml(item.color) + '</p><div class="item-tags">' + tags.join("") + "</div></div></article>";
     }).join("");
     updateCount();
   }
@@ -348,16 +392,162 @@
     return { name: result.name, country: result.country || "", latitude: result.latitude, longitude: result.longitude };
   }
 
+  function showAuthError(message) {
+    var error = byId("login-error");
+    error.textContent = message;
+    error.classList.remove("hidden");
+  }
+
+  function clearAuthError() {
+    byId("login-error").textContent = "";
+    byId("login-error").classList.add("hidden");
+  }
+
+  function setAuthMode(mode) {
+    clearAuthError();
+    byId("login-form").classList.toggle("hidden", mode !== "login");
+    byId("register-form").classList.toggle("hidden", mode !== "register");
+    byId("verification-form").classList.add("hidden");
+    byId("demo-login").classList.remove("hidden");
+    document.querySelectorAll("[data-auth-mode]").forEach(function (tab) {
+      var selected = tab.getAttribute("data-auth-mode") === mode;
+      tab.classList.toggle("active", selected);
+      tab.setAttribute("aria-selected", selected ? "true" : "false");
+    });
+    document.querySelector(".auth-tabs").classList.remove("hidden");
+  }
+
+  function applyAccountResponse(response, isNewAccount) {
+    state.authenticated = true;
+    state.user = {
+      name: response.user.username,
+      email: response.user.email,
+      photo: response.photo || null
+    };
+    state.items = response.items;
+    state.location = response.location;
+    state.weather = null;
+    byId("login-form").reset();
+    byId("register-form").reset();
+    setAuthMode("login");
+    showApp();
+    if (isNewAccount) {
+      byId("starter-closet-note").classList.remove("hidden");
+      showToast("Your account is ready. We added a few generic clothes to get you started.");
+    }
+  }
+
+  async function restoreAccountSession() {
+    try {
+      var response = await apiRequest("/api/me");
+      if (!response.authenticated) return;
+      applyAccountResponse(response, false);
+    } catch (error) {
+      console.error("WeatherGo could not restore the account session.", error);
+      showAuthError(error.message);
+    }
+  }
+
+  function resetItemForm() {
+    byId("item-form").reset();
+    byId("item-id").value = "";
+    byId("add-title").innerHTML = 'Add a piece<span class="heading-dot">.</span>';
+    byId("item-form").querySelector('button[type="submit"]').innerHTML = 'Add to my wardrobe <span>→</span>';
+    document.querySelectorAll(".emoji-option").forEach(function (option, index) {
+      option.classList.toggle("selected", index === 0);
+    });
+  }
+
+  function editItem(item) {
+    resetItemForm();
+    byId("item-id").value = item.id;
+    byId("item-name").value = item.name;
+    byId("item-category").value = item.category;
+    byId("item-color").value = item.color;
+    byId("item-warmth").value = item.warmth;
+    byId("item-waterproof").checked = item.waterproof === true;
+    document.querySelectorAll('input[name="weather"]').forEach(function (input) {
+      input.checked = (item.weather || []).indexOf(input.value) >= 0;
+    });
+    document.querySelectorAll(".emoji-option").forEach(function (option) {
+      var selected = option.getAttribute("data-emoji") === item.emoji;
+      option.classList.toggle("selected", selected);
+    });
+    byId("add-title").innerHTML = 'Edit a piece<span class="heading-dot">.</span>';
+    byId("item-form").querySelector('button[type="submit"]').innerHTML = 'Save changes <span>→</span>';
+    showPage("add");
+  }
+
   function bindEvents() {
+    document.querySelectorAll("[data-auth-mode]").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        setAuthMode(tab.getAttribute("data-auth-mode"));
+      });
+    });
     byId("login-form").addEventListener("submit", function (event) {
       event.preventDefault();
+      clearAuthError();
       var form = new FormData(event.currentTarget);
-      state.user = { name: String(form.get("name")).trim(), email: String(form.get("email")).trim() };
-      saveState();
-      showApp();
+      var button = event.currentTarget.querySelector('button[type="submit"]');
+      button.disabled = true;
+      apiRequest("/api/login", "POST", {
+        username: String(form.get("username")).trim(),
+        password: String(form.get("password"))
+      }).then(function (response) {
+        byId("login-form").classList.add("hidden");
+        byId("register-form").classList.add("hidden");
+        byId("verification-form").classList.remove("hidden");
+        byId("demo-login").classList.add("hidden");
+        document.querySelector(".auth-tabs").classList.add("hidden");
+        byId("verification-message").textContent = response.message;
+        byId("verification-code").focus();
+      }).catch(function (error) {
+        showAuthError(error.message);
+      }).finally(function () {
+        button.disabled = false;
+      });
+    });
+    byId("register-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      clearAuthError();
+      var form = new FormData(event.currentTarget);
+      var button = event.currentTarget.querySelector('button[type="submit"]');
+      button.disabled = true;
+      apiRequest("/api/register", "POST", {
+        username: String(form.get("username")).trim(),
+        email: String(form.get("email")).trim(),
+        password: String(form.get("password"))
+      }).then(function (response) {
+        applyAccountResponse(response, true);
+      }).catch(function (error) {
+        showAuthError(error.message);
+      }).finally(function () {
+        button.disabled = false;
+      });
+    });
+    byId("verification-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      clearAuthError();
+      var form = new FormData(event.currentTarget);
+      var button = event.currentTarget.querySelector('button[type="submit"]');
+      button.disabled = true;
+      apiRequest("/api/verify", "POST", { code: String(form.get("code")).trim() })
+        .then(function (response) {
+          applyAccountResponse(response, false);
+        }).catch(function (error) {
+          showAuthError(error.message);
+        }).finally(function () {
+          button.disabled = false;
+        });
+    });
+    byId("back-to-login").addEventListener("click", function () {
+      byId("verification-form").reset();
+      setAuthMode("login");
     });
     byId("demo-login").addEventListener("click", function () {
       state.user = { name: "Alex Morgan", email: "hello@weathergo.app" };
+      state.guestUser = state.user;
+      state.authenticated = false;
       saveState();
       showApp();
     });
@@ -397,21 +587,51 @@
     document.querySelectorAll("[data-page]").forEach(function (button) {
       button.addEventListener("click", function () {
         var target = button.getAttribute("data-page");
-        if (target === "add" && byId("item-form")) byId("item-form").reset();
-        document.querySelectorAll(".emoji-option").forEach(function (option, index) { option.classList.toggle("selected", index === 0); });
+        if (target === "add" && byId("item-form")) resetItemForm();
         showPage(target);
       });
     });
-    byId("sign-out").addEventListener("click", function () {
-      state.user = null;
-      saveState();
+    byId("sign-out").addEventListener("click", async function (event) {
+      var button = event.currentTarget;
+      button.disabled = true;
+      try {
+        if (state.authenticated) {
+          await accountSaveQueue;
+          await apiRequest("/api/logout", "POST", {});
+        }
+      } catch (error) {
+        showToast(error.message || "We couldn't sign you out. Please try again.");
+        button.disabled = false;
+        return;
+      }
+      if (!state.authenticated) {
+        state.guestUser = state.user || state.guestUser;
+        state.user = null;
+        saveState();
+      } else {
+        state.user = null;
+        loadState();
+      }
+      state.authenticated = false;
+      state.weather = null;
       byId("app-shell").classList.add("hidden");
       byId("login-screen").classList.remove("hidden");
+      byId("starter-closet-note").classList.add("hidden");
       byId("login-form").reset();
+      byId("register-form").reset();
+      byId("verification-form").reset();
+      setAuthMode("login");
+      button.disabled = false;
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
     byId("category-filter").addEventListener("change", renderWardrobe);
     byId("wardrobe-grid").addEventListener("click", function (event) {
+      var editButton = event.target.closest("[data-edit]");
+      if (editButton) {
+        var itemToEdit = state.items.find(function (entry) { return String(entry.id) === editButton.getAttribute("data-edit"); });
+        if (itemToEdit) editItem(itemToEdit);
+        return;
+      }
       var button = event.target.closest("[data-delete]");
       if (!button) return;
       var item = state.items.find(function (entry) { return String(entry.id) === button.getAttribute("data-delete"); });
@@ -420,6 +640,7 @@
       saveState();
       renderWardrobe();
       updateOutfit();
+      byId("starter-closet-note").classList.add("hidden");
       showToast(item.name + " removed from your wardrobe.");
     });
     byId("emoji-picker").addEventListener("click", function (event) {
@@ -433,8 +654,9 @@
       var name = String(form.get("name")).trim();
       if (!name) return;
       var selectedEmoji = document.querySelector(".emoji-option.selected");
-      state.items.unshift({
-        id: "item-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      var id = String(form.get("id") || "");
+      var updatedItem = {
+        id: id || "item-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
         name: name,
         category: String(form.get("category")),
         color: String(form.get("color")).trim(),
@@ -442,10 +664,16 @@
         warmth: Number(form.get("warmth")) || 3,
         waterproof: form.has("waterproof"),
         weather: form.getAll("weather").map(String)
-      });
+      };
+      if (id) {
+        var itemIndex = state.items.findIndex(function (item) { return String(item.id) === id; });
+        if (itemIndex >= 0) state.items[itemIndex] = updatedItem;
+      } else {
+        state.items.unshift(updatedItem);
+      }
       saveState();
-      event.currentTarget.reset();
-      document.querySelectorAll(".emoji-option").forEach(function (option, index) { option.classList.toggle("selected", index === 0); });
+      resetItemForm();
+      byId("starter-closet-note").classList.add("hidden");
       byId("category-filter").value = "all";
       renderWardrobe();
       updateOutfit();
@@ -488,5 +716,5 @@
 
   loadState();
   bindEvents();
-  if (state.user) showApp();
+  restoreAccountSession();
 })();

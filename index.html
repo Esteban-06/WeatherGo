@@ -31,13 +31,34 @@
             <h1 id="login-title">Good weather.<br><span>Great outfit.</span></h1>
             <p>Your wardrobe, the forecast, and one less thing to think about.</p>
           </div>
+          <div class="auth-tabs" role="tablist" aria-label="Account options">
+            <button class="auth-tab active" type="button" role="tab" aria-selected="true" data-auth-mode="login">Sign in</button>
+            <button class="auth-tab" type="button" role="tab" aria-selected="false" data-auth-mode="register">Create account</button>
+          </div>
           <form id="login-form" class="login-form">
-            <label for="login-name">Your name</label>
-            <input id="login-name" name="name" autocomplete="name" placeholder="e.g. Alex Morgan" required>
-            <label for="login-email">Email address</label>
-            <input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
-            <button class="button button-dark login-submit" type="submit">Step inside <span aria-hidden="true">→</span></button>
+            <label for="login-username">Username</label>
+            <input id="login-username" name="username" autocomplete="username" minlength="3" maxlength="30" placeholder="Your username" required>
+            <label for="login-password">Password</label>
+            <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" placeholder="At least 12 characters" required>
+            <button class="button button-dark login-submit" type="submit">Continue <span aria-hidden="true">→</span></button>
           </form>
+          <form id="register-form" class="login-form hidden">
+            <label for="register-username">Username</label>
+            <input id="register-username" name="username" autocomplete="username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_\-]{3,30}" title="Use 3–30 letters, numbers, underscores, or hyphens." placeholder="Choose a username" required>
+            <label for="register-email">Email address</label>
+            <input id="register-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+            <label for="register-password">Password</label>
+            <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="At least 12 characters" required>
+            <button class="button button-dark login-submit" type="submit">Create your account <span aria-hidden="true">→</span></button>
+          </form>
+          <form id="verification-form" class="login-form hidden">
+            <p class="verification-message" id="verification-message" aria-live="polite"></p>
+            <label for="verification-code">Six-digit email code</label>
+            <input id="verification-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" placeholder="000000" required>
+            <button class="button button-dark login-submit" type="submit">Verify and sign in <span aria-hidden="true">→</span></button>
+            <button class="text-button" id="back-to-login" type="button">Use a different login</button>
+          </form>
+          <p class="login-error hidden" id="login-error" role="alert"></p>
           <button id="demo-login" class="demo-link" type="button">Just looking? <span>Explore the demo</span></button>
           <p class="login-foot">A feel-good forecast for getting dressed.</p>
         </div>
@@ -86,6 +107,7 @@
               </div>
               <span class="banner-decoration" aria-hidden="true">✳</span>
             </div>
+            <div class="starter-closet-note hidden" id="starter-closet-note"><strong>A little head start.</strong> These are generic sample clothes to get outfit suggestions started. Edit, remove, or add pieces whenever you like.</div>
             <div class="section-header"><div><p class="eyebrow">THE GOOD STUFF</p><h2>Your pieces <span id="item-count" class="count-pill">0</span></h2></div><div class="filter-wrap"><label for="category-filter">Showing</label><select id="category-filter"><option value="all">Everything</option><option value="Tops">Tops</option><option value="Bottoms">Bottoms</option><option value="Outerwear">Outerwear</option><option value="Shoes">Shoes</option><option value="Accessories">Accessories</option></select></div></div>
             <div class="wardrobe-grid" id="wardrobe-grid"></div>
             <div class="empty-state hidden" id="empty-state"><span>✳</span><h3>A little room for something lovely.</h3><p>Add your first piece and we’ll help you dress for the forecast.</p><button class="button button-dark" data-page="add">Add your first piece <span>→</span></button></div>
@@ -95,6 +117,7 @@
             <div class="page-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h1 id="add-title">Add a piece<span class="heading-dot">.</span></h1><p class="heading-subtitle">Every favorite has a place in your digital closet.</p></div></div>
             <div class="add-layout">
               <form id="item-form" class="add-form">
+                <input id="item-id" name="id" type="hidden">
                 <div class="form-section"><div class="form-section-heading"><span class="form-step">01</span><div><h2>Meet your new piece</h2><p>Start with the basics. You can always change these later.</p></div></div>
                   <label for="item-name">What do you call it?</label><input id="item-name" name="name" placeholder="e.g. My favorite denim jacket" maxlength="60" required>
                   <div class="input-row"><div><label for="item-category">Category</label><select id="item-category" name="category" required><option value="" disabled selected>Choose one</option><option>Tops</option><option>Bottoms</option><option>Outerwear</option><option>Shoes</option><option>Accessories</option></select></div><div><label for="item-color">Color</label><input id="item-color" name="color" placeholder="e.g. Sage green" maxlength="30" required></div></div>
