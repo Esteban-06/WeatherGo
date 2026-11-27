@@ -56,6 +56,35 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .button-dark:hover { background: var(--green-dark); }
 .login-submit { width: 100%; height: 49px; justify-content: space-between; margin-top: 9px; padding: 0 16px; }
 .login-submit span { color: var(--lime); font-size: 20px; }
+.auth-switch { display: block; margin: 17px auto 0; padding: 0; border: 0; background: transparent; color: #888d84; font-size: 12px; cursor: pointer; }
+.auth-switch span { color: var(--green); font-weight: 700; }
+.auth-switch:hover span { text-decoration: underline; }
+.auth-message { margin: 15px 0 0; color: #a95342; font-size: 12px; line-height: 1.5; }
+.auth-message-success { color: var(--green); }
+.verification-panel { margin-top: 30px; }
+.verification-panel h2 { margin: 0; font: 800 24px/1.25 var(--display); letter-spacing: -.8px; }
+.verification-copy { margin: 9px 0 0; color: #7d827a; font-size: 12px; line-height: 1.6; }
+.verification-code-demo { display: grid; gap: 6px; margin-top: 17px; padding: 13px 15px; border: 1px solid #e3ead7; border-radius: 8px; background: #f6f8f1; }
+.verification-code-demo span { color: #737c6e; font-size: 10px; font-weight: 600; }
+.verification-code-demo strong { color: var(--green-dark); font: 800 24px/1 var(--display); letter-spacing: 5px; }
+.verification-panel .login-form { margin-top: 18px; }
+.verification-panel .auth-switch { margin-top: 13px; }
+.admin-heading { align-items: center; }
+.admin-privacy-note { margin: 0 0 17px; padding: 13px 16px; border: 1px solid #e5eadc; border-radius: 8px; background: #f5f7f0; color: #6f7969; font-size: 12px; line-height: 1.5; }
+.admin-account-list { overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.admin-account-table-wrap { overflow-x: auto; }
+.admin-account-table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; }
+.admin-account-table th { padding: 13px 15px; border-bottom: 1px solid var(--line); background: #fafbf8; color: #82887d; font-size: 9px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
+.admin-account-table td { padding: 14px 15px; border-bottom: 1px solid #f0f1ec; color: #424a40; font-size: 12px; }
+.admin-account-table tr:last-child td { border-bottom: 0; }
+.admin-status { display: inline-block; padding: 5px 8px; border-radius: 20px; font-size: 10px; font-weight: 700; }
+.admin-status.verified { background: #edf4e7; color: #416445; }
+.admin-status.pending { background: #fff3e2; color: #986c2e; }
+.admin-delete-button { border: 0; background: transparent; color: #a95342; font-size: 11px; font-weight: 700; cursor: pointer; }
+.admin-delete-button:hover { text-decoration: underline; }
+.admin-delete-button:disabled { opacity: .5; cursor: wait; }
+.admin-protected-label { color: #92988e; font-size: 10px; }
+.admin-loading, .admin-empty { padding: 32px 20px; color: #858b81; font-size: 12px; text-align: center; }
 .demo-link { display: block; margin: 19px auto 0; border: 0; background: transparent; color: #888d84; font-size: 12px; cursor: pointer; }
 .demo-link span { color: var(--green); font-weight: 700; }
 .login-foot { margin-top: 65px; color: #aaada5; font-size: 11px; }

@@ -4,9 +4,22 @@
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE users (
-    user_id INTEGER PRIMARY KEY,
-    username TEXT NOT NULL UNIQUE
+    user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL CHECK(length(username) BETWEEN 1 AND 60),
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user', 'admin')),
+    is_verified INTEGER NOT NULL DEFAULT 0 CHECK(is_verified IN (0, 1)),
+    verification_salt TEXT,
+    verification_hash TEXT,
+    verification_expires_at INTEGER,
+    verification_sent_at INTEGER,
+    verification_attempts INTEGER NOT NULL DEFAULT 0 CHECK(verification_attempts >= 0),
+    created_at INTEGER NOT NULL
 );
+
+CREATE INDEX idx_users_role ON users (role);
 
 CREATE TABLE clothing_items (
     clothing_item_id INTEGER PRIMARY KEY,

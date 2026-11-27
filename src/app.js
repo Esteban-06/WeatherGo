@@ -2,8 +2,11 @@
   "use strict";
 
   var STORAGE_KEY = "weathergo-state-v1";
+  var LEGACY_ACCOUNTS_KEY = "weathergo-accounts-v1";
+  var USER_STATE_PREFIX = "weathergo-user-state-v1:";
   var WEATHER_URL = "https://api.open-meteo.com/v1/forecast";
   var GEO_URL = "https://geocoding-api.open-meteo.com/v1/search";
+  var DEFAULT_LOCATION = { name: "Portland", country: "United States", latitude: 45.5152, longitude: -122.6784 };
   var defaultItems = [
     { id: "demo-1", name: "Sunday best trench", category: "Outerwear", color: "Sage green", emoji: "🧥", warmth: 4, waterproof: true, weather: ["rainy", "windy", "mild"] },
     { id: "demo-2", name: "Soft cotton tee", category: "Tops", color: "Warm white", emoji: "👕", warmth: 1, waterproof: false, weather: ["sunny", "mild"] },
@@ -16,22 +19,49 @@
 
   var state = {
     user: null,
-    items: defaultItems.slice(),
-    location: { name: "Portland", country: "United States", latitude: 45.5152, longitude: -122.6784 },
+    items: [],
+    location: Object.assign({}, DEFAULT_LOCATION),
     weather: null,
     outfitOffset: 0
   };
+  var pendingVerificationEmail = "";
+  var savedDemoState = null;
+  var legacyState = null;
+  var legacyAccountData = {};
   var toastTimer;
   var weatherRequest = 0;
 
   function loadState() {
     try {
       var stored = localStorage.getItem(STORAGE_KEY);
-      if (!stored) return;
-      var parsed = JSON.parse(stored);
-      if (parsed && Array.isArray(parsed.items)) state.items = parsed.items;
-      if (parsed && parsed.user && typeof parsed.user.name === "string") state.user = parsed.user;
-      if (parsed && parsed.location && Number.isFinite(parsed.location.latitude) && Number.isFinite(parsed.location.longitude)) state.location = parsed.location;
+      if (stored) {
+        var parsedState = JSON.parse(stored);
+        if (parsedState && Array.isArray(parsedState.items) && parsedState.user
+          && (parsedState.user.demo || String(parsedState.user.email || "").toLowerCase() === "hello@weathergo.app")) {
+          savedDemoState = parsedState;
+        } else if (parsedState && Array.isArray(parsedState.items) && parsedState.user) {
+          legacyState = parsedState;
+        }
+
+        // Older versions stored one profile without a password. Keep demo data,
+        // and offer a matching user's wardrobe after server registration.
+      }
+      var savedAccounts = localStorage.getItem(LEGACY_ACCOUNTS_KEY);
+      if (savedAccounts) {
+        var parsedAccounts = JSON.parse(savedAccounts);
+        if (parsedAccounts && typeof parsedAccounts === "object" && !Array.isArray(parsedAccounts)) {
+          Object.keys(parsedAccounts).forEach(function (email) {
+            var account = parsedAccounts[email];
+            if (account && Array.isArray(account.items)) {
+              legacyAccountData[normalizeEmail(email)] = {
+                items: account.items,
+                location: account.location,
+                photo: account.photo || ""
+              };
+            }
+          });
+        }
+      }
     } catch (error) {
       console.warn("WeatherGo could not restore saved data.", error);
     }
@@ -39,16 +69,156 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        user: state.user,
-        items: state.items,
-        location: state.location
-      }));
+      if (state.user && state.user.demo) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          user: state.user,
+          items: state.items,
+          location: state.location
+        }));
+      } else if (state.user && Number.isFinite(Number(state.user.id))) {
+        localStorage.setItem(userStateKey(state.user), JSON.stringify({
+          items: state.items,
+          location: state.location,
+          photo: state.user.photo || ""
+        }));
+      }
     } catch (error) {
       console.warn("WeatherGo could not save your changes.", error);
       showToast("Your browser couldn't save this change.");
     }
   }
+
+  function validLocation(location) {
+    return location && Number.isFinite(location.latitude) && Number.isFinite(location.longitude);
+  }
+
+  function userStateKey(user) {
+    return USER_STATE_PREFIX + encodeURIComponent(String(user.id) + ":" + normalizeEmail(user.email) + ":" + String(user.createdAt || ""));
+  }
+
+  function clearLegacyAccountData(email) {
+    try {
+      var stored = localStorage.getItem(LEGACY_ACCOUNTS_KEY);
+      if (!stored) return;
+      var oldAccounts = JSON.parse(stored);
+      var changed = false;
+      Object.keys(oldAccounts || {}).forEach(function (key) {
+        if (normalizeEmail(key) === email) {
+          delete oldAccounts[key];
+          changed = true;
+        }
+      });
+      if (!changed) return;
+      if (Object.keys(oldAccounts).length) localStorage.setItem(LEGACY_ACCOUNTS_KEY, JSON.stringify(oldAccounts));
+      else localStorage.removeItem(LEGACY_ACCOUNTS_KEY);
+    } catch (error) {
+      console.warn("WeatherGo could not clear migrated local account data.", error);
+    }
+  }
+
+  function loadUserData(user) {
+    state.user = Object.assign({}, user, { photo: "" });
+    var saved = null;
+    var migratedLegacyProfile = false;
+    try {
+      var stored = localStorage.getItem(userStateKey(user));
+      if (stored) saved = JSON.parse(stored);
+    } catch (error) {
+      console.warn("WeatherGo could not restore this wardrobe.", error);
+    }
+    if (!saved && legacyAccountData[normalizeEmail(user.email)]) {
+      saved = legacyAccountData[normalizeEmail(user.email)];
+      migratedLegacyProfile = true;
+    }
+    if (!saved && legacyState && normalizeEmail(legacyState.user.email) === normalizeEmail(user.email)) {
+      saved = legacyState;
+      migratedLegacyProfile = true;
+    }
+    state.items = saved && Array.isArray(saved.items) ? saved.items : [];
+    state.location = saved && validLocation(saved.location) ? saved.location : Object.assign({}, DEFAULT_LOCATION);
+    state.user.photo = saved && saved.photo ? saved.photo : "";
+    state.weather = null;
+    state.outfitOffset = 0;
+    saveState();
+    if (migratedLegacyProfile) {
+      clearLegacyAccountData(normalizeEmail(user.email));
+      if (legacyState && normalizeEmail(legacyState.user.email) === normalizeEmail(user.email)) {
+        localStorage.removeItem(STORAGE_KEY);
+        legacyState = null;
+      }
+      delete legacyAccountData[normalizeEmail(user.email)];
+    }
+  }
+
+  function enterApp(user) {
+    loadUserData(user);
+    showAuthMessage("");
+    showApp();
+  }
+
+  async function apiRequest(path, options) {
+    var requestOptions = Object.assign({ credentials: "same-origin" }, options || {});
+    if (requestOptions.body && typeof requestOptions.body !== "string") {
+      requestOptions.headers = Object.assign({}, requestOptions.headers || {}, { "Content-Type": "application/json" });
+      requestOptions.body = JSON.stringify(requestOptions.body);
+    }
+    var response;
+    try {
+      response = await fetch(path, requestOptions);
+    } catch (_) {
+      var unavailable = new Error("Account login needs the WeatherGo server. Run npm start in the project folder, then open http://127.0.0.1:8000.");
+      unavailable.status = 0;
+      throw unavailable;
+    }
+    var isJson = (response.headers.get("content-type") || "").toLowerCase().indexOf("application/json") >= 0;
+    var result = {};
+    if (isJson) {
+      try { result = await response.json(); } catch (_) { result = {}; }
+    }
+    if (!response.ok) {
+      var fallback = !isJson || response.status === 404
+        ? "Account login needs the WeatherGo server. Run npm start in the project folder, then open http://127.0.0.1:8000."
+        : "WeatherGo could not complete that request.";
+      var error = new Error(result.error || fallback);
+      error.status = response.status;
+      error.data = result;
+      throw error;
+    }
+    return result;
+  }
+
+  function showAuthMessage(message, isSuccess) {
+    var element = byId("auth-message");
+    element.textContent = message;
+    element.classList.toggle("hidden", !message);
+    element.classList.toggle("auth-message-success", Boolean(isSuccess));
+  }
+
+  function showAuthMode(mode) {
+    var signup = mode === "signup";
+    pendingVerificationEmail = "";
+    byId("login-form").classList.toggle("hidden", signup);
+    byId("signup-form").classList.toggle("hidden", !signup);
+    byId("show-signup").classList.toggle("hidden", signup);
+    byId("show-login").classList.toggle("hidden", !signup);
+    byId("verification-panel").classList.add("hidden");
+    byId("demo-login").classList.remove("hidden");
+    showAuthMessage("");
+  }
+
+  function showVerification(email) {
+    pendingVerificationEmail = email;
+    byId("login-form").classList.add("hidden");
+    byId("signup-form").classList.add("hidden");
+    byId("show-signup").classList.add("hidden");
+    byId("show-login").classList.add("hidden");
+    byId("verification-panel").classList.remove("hidden");
+    byId("demo-login").classList.add("hidden");
+    byId("verification-form").reset();
+    showAuthMessage("");
+  }
+
+  function normalizeEmail(email) { return String(email || "").trim().toLowerCase(); }
 
   function byId(id) { return document.getElementById(id); }
 
@@ -98,6 +268,7 @@
   function showApp() {
     byId("login-screen").classList.add("hidden");
     byId("app-shell").classList.remove("hidden");
+    byId("admin-nav").classList.toggle("hidden", !state.user || state.user.role !== "admin");
     renderProfile();
     renderWardrobe();
     updateDate();
@@ -111,19 +282,21 @@
   }
 
   function showPage(page) {
-    var valid = ["overview", "weather", "add"];
+    var valid = ["overview", "weather", "add", "admin"];
     if (valid.indexOf(page) === -1) return;
+    if (page === "admin" && (!state.user || state.user.role !== "admin")) return;
     document.querySelectorAll(".page").forEach(function (element) {
       element.classList.toggle("active", element.id === "page-" + page);
     });
     document.querySelectorAll(".nav-link").forEach(function (element) {
       element.classList.toggle("active", element.getAttribute("data-page") === page);
     });
-    var titles = { overview: "My wardrobe", weather: "Weather & outfit", add: "Add to wardrobe" };
+    var titles = { overview: "My wardrobe", weather: "Weather & outfit", add: "Add to wardrobe", admin: "Admin accounts" };
     byId("page-crumb").textContent = titles[page];
     if (page === "weather") loadWeather(state.location);
     if (page === "weather") updateOutfit();
     if (page === "overview") renderWardrobe();
+    if (page === "admin") renderAdminAccounts();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -348,16 +521,154 @@
     return { name: result.name, country: result.country || "", latitude: result.latitude, longitude: result.longitude };
   }
 
+  async function renderAdminAccounts() {
+    var list = byId("admin-account-list");
+    list.innerHTML = '<div class="admin-loading">Loading registered accounts…</div>';
+    try {
+      var result = await apiRequest("/api/admin/accounts");
+      if (!result.accounts.length) {
+        list.innerHTML = '<div class="admin-empty">No accounts have been registered yet.</div>';
+        return;
+      }
+      list.innerHTML = '<div class="admin-account-table-wrap"><table class="admin-account-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Verification</th><th>Registered</th><th>Action</th></tr></thead><tbody>' + result.accounts.map(function (account) {
+        var role = account.role === "admin" ? "Administrator" : "User";
+        var status = account.verified ? "Verified" : "Pending";
+        var joined = Number.isFinite(Number(account.createdAt))
+          ? new Date(Number(account.createdAt)).toLocaleDateString()
+          : "—";
+        var action = account.role === "admin"
+          ? '<span class="admin-protected-label">Protected</span>'
+          : '<button class="admin-delete-button" type="button" data-delete-account="' + escapeHtml(account.id) + '" data-delete-name="' + escapeHtml(account.name) + '">Delete</button>';
+        return '<tr><td data-label="Name">' + escapeHtml(account.name) + '</td><td data-label="Email">' + escapeHtml(account.email) + '</td><td data-label="Role">' + role + '</td><td data-label="Verification"><span class="admin-status ' + (account.verified ? "verified" : "pending") + '">' + status + '</span></td><td data-label="Registered">' + escapeHtml(joined) + '</td><td data-label="Action">' + action + '</td></tr>';
+      }).join("") + "</tbody></table></div>";
+    } catch (error) {
+      console.error("WeatherGo could not load admin accounts.", error);
+      list.innerHTML = '<div class="admin-empty">' + escapeHtml(error.message || "Accounts could not be loaded.") + "</div>";
+    }
+  }
+
   function bindEvents() {
-    byId("login-form").addEventListener("submit", function (event) {
-      event.preventDefault();
-      var form = new FormData(event.currentTarget);
-      state.user = { name: String(form.get("name")).trim(), email: String(form.get("email")).trim() };
-      saveState();
-      showApp();
+    byId("show-signup").addEventListener("click", function () { showAuthMode("signup"); });
+    byId("show-login").addEventListener("click", function () { showAuthMode("login"); });
+    byId("refresh-admin-accounts").addEventListener("click", renderAdminAccounts);
+    byId("admin-account-list").addEventListener("click", async function (event) {
+      var button = event.target.closest("[data-delete-account]");
+      if (!button) return;
+      var accountId = button.getAttribute("data-delete-account");
+      var accountName = button.getAttribute("data-delete-name") || "this account";
+      if (!window.confirm("Delete the account for " + accountName + "? This cannot be undone.")) return;
+      button.disabled = true;
+      try {
+        await apiRequest("/api/admin/accounts/" + encodeURIComponent(accountId), { method: "DELETE" });
+        showToast("Account deleted.");
+        await renderAdminAccounts();
+      } catch (error) {
+        console.error("WeatherGo could not delete this account.", error);
+        showToast(error.message || "The account could not be deleted.");
+        button.disabled = false;
+      }
     });
-    byId("demo-login").addEventListener("click", function () {
-      state.user = { name: "Alex Morgan", email: "hello@weathergo.app" };
+    byId("login-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var formElement = event.currentTarget;
+      var form = new FormData(formElement);
+      var identifier = String(form.get("identifier") || "").trim();
+      var password = String(form.get("password") || "");
+      var button = formElement.querySelector("button[type='submit']");
+      button.disabled = true;
+      try {
+        var result = await apiRequest("/api/auth/login", {
+          method: "POST",
+          body: { identifier: identifier, password: password }
+        });
+        formElement.reset();
+        enterApp(result.user);
+      } catch (error) {
+        if (error.data && error.data.verificationRequired) {
+          formElement.reset();
+          showVerification(normalizeEmail(identifier));
+          showAuthMessage(error.message);
+        } else {
+          console.error("WeatherGo could not sign in.", error);
+          showAuthMessage(error.message || "We couldn't sign you in right now. Please try again.");
+        }
+      } finally {
+        button.disabled = false;
+      }
+    });
+    byId("signup-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var formElement = event.currentTarget;
+      var form = new FormData(formElement);
+      var name = String(form.get("name") || "").trim();
+      var email = normalizeEmail(form.get("email"));
+      var password = String(form.get("password") || "");
+      var confirmPassword = String(form.get("confirmPassword") || "");
+      if (!name) {
+        showAuthMessage("Enter your name to create an account.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        showAuthMessage("Those passwords don't match. Please try again.");
+        return;
+      }
+      var button = formElement.querySelector("button[type='submit']");
+      button.disabled = true;
+      try {
+        var result = await apiRequest("/api/auth/register", {
+          method: "POST",
+          body: { name: name, email: email, password: password }
+        });
+        formElement.reset();
+        showVerification(email);
+        showAuthMessage("We emailed a verification code to " + email + ". Check your inbox and spam folder.", true);
+      } catch (error) {
+        console.error("WeatherGo could not create an account.", error);
+        showAuthMessage(error.message || "We couldn't create your account. Please try again.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    byId("verification-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var formElement = event.currentTarget;
+      var form = new FormData(formElement);
+      apiRequest("/api/auth/verify", {
+        method: "POST",
+        body: { email: pendingVerificationEmail, code: String(form.get("code") || "").trim() }
+      }).then(function (result) {
+        formElement.reset();
+        enterApp(result.user);
+      }).catch(function (error) {
+        console.error("WeatherGo could not finish verification.", error);
+        showAuthMessage(error.message || "Your account could not be verified. Please try again.");
+      });
+    });
+    byId("resend-verification").addEventListener("click", async function () {
+      try {
+        var result = await apiRequest("/api/auth/resend-verification", {
+          method: "POST",
+          body: { email: pendingVerificationEmail }
+        });
+        byId("verification-form").reset();
+        showAuthMessage("A new verification email was sent. The previous code no longer works.", true);
+      } catch (error) {
+        console.error("WeatherGo could not create a new verification code.", error);
+        showAuthMessage(error.message || "We couldn't create a new code. Please try again.");
+      }
+    });
+    byId("back-to-login").addEventListener("click", function () { showAuthMode("login"); });
+    byId("demo-login").addEventListener("click", async function () {
+      try { await apiRequest("/api/auth/logout", { method: "POST" }); } catch (_) { /* The demo can still open if the server session is absent. */ }
+      state.user = { name: "Alex Morgan", email: "hello@weathergo.app", demo: true };
+      state.items = savedDemoState && Array.isArray(savedDemoState.items)
+        ? savedDemoState.items
+        : defaultItems.map(function (item) { return Object.assign({}, item, { weather: item.weather.slice() }); });
+      state.location = savedDemoState && validLocation(savedDemoState.location)
+        ? savedDemoState.location
+        : Object.assign({}, DEFAULT_LOCATION);
+      state.weather = null;
+      state.outfitOffset = 0;
       saveState();
       showApp();
     });
@@ -402,12 +713,23 @@
         showPage(target);
       });
     });
-    byId("sign-out").addEventListener("click", function () {
-      state.user = null;
+    byId("sign-out").addEventListener("click", async function () {
       saveState();
+      try {
+        await apiRequest("/api/auth/logout", { method: "POST" });
+      } catch (error) {
+        showToast("We couldn't reach the server to finish signing out.");
+        return;
+      }
+      state.user = null;
+      state.items = [];
+      state.location = Object.assign({}, DEFAULT_LOCATION);
+      state.weather = null;
       byId("app-shell").classList.add("hidden");
       byId("login-screen").classList.remove("hidden");
       byId("login-form").reset();
+      byId("signup-form").reset();
+      showAuthMode("login");
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
     byId("category-filter").addEventListener("change", renderWardrobe);
@@ -486,7 +808,20 @@
     });
   }
 
-  loadState();
-  bindEvents();
-  if (state.user) showApp();
+  async function initialize() {
+    loadState();
+    bindEvents();
+    showAuthMode("login");
+    try {
+      var result = await apiRequest("/api/auth/me");
+      enterApp(result.user);
+    } catch (error) {
+      if (error.status !== 401) {
+        console.error("WeatherGo could not connect to its account server.", error);
+        showAuthMessage("Start WeatherGo with npm start, then open http://127.0.0.1:8000.");
+      }
+    }
+  }
+
+  initialize();
 })();

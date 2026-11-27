@@ -12,7 +12,22 @@ single text field.
 | Column | Type | Constraints |
 | --- | --- | --- |
 | `user_id` | `INTEGER` | Primary key |
-| `username` | `TEXT` | Required and unique |
+| `username` | `TEXT` | Required; 1–60 characters |
+| `email` | `TEXT` | Required and unique, case-insensitive |
+| `password_salt` | `TEXT` | Required; server-side password hash salt |
+| `password_hash` | `TEXT` | Required; server-side scrypt hash, never returned by the API |
+| `role` | `TEXT` | `user` or `admin`; defaults to `user` |
+| `is_verified` | `INTEGER` | Boolean: `0` or `1` |
+| `verification_salt` | `TEXT` | Temporary verification-code salt |
+| `verification_hash` | `TEXT` | Temporary verification-code hash |
+| `verification_expires_at` | `INTEGER` | Expiration time in milliseconds since epoch |
+| `verification_sent_at` | `INTEGER` | Time the most recent code email was sent |
+| `verification_attempts` | `INTEGER` | Failed code attempts for the active code |
+| `created_at` | `INTEGER` | Registration time in milliseconds since epoch |
+
+The administrator API returns only user ID, name, email, role, verification state,
+and registration time. It never returns password or verification hashes. The
+WeatherGo UI does not expose wardrobe or location details in the admin panel.
 
 ### `clothing_items`
 
